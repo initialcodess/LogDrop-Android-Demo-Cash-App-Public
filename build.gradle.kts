@@ -12,6 +12,6 @@ buildscript {
         maven { url = uri("https://artifactory.logdrop.io/repository/logdrop-gradle-plugin/") }
     }
     dependencies {
-        classpath("io.logdrop.gradle:plugin:1.1.0")
+        classpath("io.logdrop.gradle:plugin:1.1.3")
     }
 }

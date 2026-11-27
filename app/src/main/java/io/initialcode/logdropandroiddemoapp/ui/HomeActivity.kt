@@ -27,15 +27,26 @@ import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.core.content.edit
 import io.initialcode.logdropandroiddemoapp.R
 import io.initialcode.logdropandroiddemoapp.ui.theme.LogDropAndroidDemoAppTheme
 import io.initialcode.logdropandroiddemoapp.ui.theme.LogDropBlue
 import io.initialcode.logdropandroiddemoapp.ui.theme.White
+import io.initialcode.logdropandroiddemoapp.models.CashOffer
+import io.initialcode.logdropandroiddemoapp.models.CashProfile
 import io.initialcode.logdropandroiddemoapp.utils.APIClient
+import io.initialcode.logdropandroiddemoapp.utils.CacheManager
+import io.initialcode.logdropandroiddemoapp.utils.CashAppRouter
+import io.initialcode.logdropandroiddemoapp.utils.DemoControls
+import io.initialcode.logdropandroiddemoapp.utils.DemoImageCache
+import io.initialcode.logdropandroiddemoapp.utils.DemoProblem
 import io.initialcode.logdropandroiddemoapp.utils.DummyData
 import io.initialcode.logdropandroiddemoapp.utils.LogDropLogger
+import io.initialcode.logdropandroiddemoapp.utils.TrackScreen
+import io.logdrop.sdk.LogDrop
+import io.logdrop.sdk.LogDropCallback
+import kotlinx.coroutines.CancellationException
 import org.json.JSONObject
-import java.lang.Exception
 
 //
 //  HomeActivity.kt
@@ -45,12 +56,31 @@ import java.lang.Exception
 //  @author Initial Code Software Solutions
 //
 
-private val TAG = "HomeActivity"
+private const val TAG = "HomeActivity"
+
+/** Full-screen pages opened above the tabs (the iOS sheets). */
+sealed interface CashDestination {
+    data object Profile : CashDestination
+    data object AddMoney : CashDestination
+    data object Statement : CashDestination
+    data object Insights : CashDestination
+    data object Exchange : CashDestination
+    data object DemoControls : CashDestination
+    data object BillPayment : CashDestination
+    data class OfferDetail(val offer: CashOffer) : CashDestination
+}
 
 class HomeActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        if (CacheManager.getInstance(this).getString("access_token") == null) {
+            // A link or push opened Home without a session: sign in first.
+            startActivity(Intent(this, LoginActivity::class.java))
+            finish()
+            return
+        }
+        if (savedInstanceState == null) CashAppRouter.route(intent?.data)
         setContent {
             LogDropAndroidDemoAppTheme {
                 Surface(
@@ -62,12 +92,46 @@ class HomeActivity : ComponentActivity() {
             }
         }
     }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        LogDrop.onNewIntent(this, intent)
+        CashAppRouter.route(intent.data)
+    }
 }
 
 @Composable
 fun HomeView() {
-    var selectedTab by remember { mutableIntStateOf(0) }
     val context = LocalContext.current
+    val apiClient = remember { APIClient.getInstance(context) }
+    val selectedTab = CashAppRouter.tab
+    var destination by remember { mutableStateOf<CashDestination?>(null) }
+    var dashboardReloadKey by remember { mutableIntStateOf(0) }
+    var offersReloadKey by remember { mutableIntStateOf(0) }
+
+    // Sync the account preferences as LogDrop user attributes (same as iOS).
+    LaunchedEffect(Unit) {
+        try {
+            val profile = CashProfile.from(apiClient.request("/demo/profile"))
+            LogDrop.userUpdate(profile.username, object : LogDropCallback {
+                override fun onSuccess() = profile.syncAttributes()
+                override fun onFailure(message: String?) = Unit
+            })
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            LogDropLogger.logWarning(TAG, "Could not sync account preferences: ${e.message}")
+        }
+    }
+
+    // cashapp://bills opens the bill page on Payments.
+    LaunchedEffect(CashAppRouter.openBills) {
+        if (CashAppRouter.openBills) {
+            CashAppRouter.openBills = false
+            destination = CashDestination.BillPayment
+        }
+    }
 
     val navItemColors = NavigationBarItemDefaults.colors(
         selectedIconColor = LogDropBlue,
@@ -77,74 +141,92 @@ fun HomeView() {
         indicatorColor = Color.Transparent
     )
 
-    Scaffold(
-        containerColor = White,
-        bottomBar = {
-            NavigationBar(containerColor = White) {
-                NavigationBarItem(
-                    selected = selectedTab == 0,
-                    onClick = {
-                        selectedTab = 0
+    Box(Modifier.fillMaxSize()) {
+        Scaffold(
+            containerColor = White,
+            bottomBar = {
+                NavigationBar(containerColor = White) {
+                    TabItem(selectedTab == CashAppRouter.TAB_HOME, R.drawable.ic_home, "Home", navItemColors) {
+                        CashAppRouter.tab = CashAppRouter.TAB_HOME
                         LogDropLogger.logInfo(TAG, "Home screen opened")
-                    },
-                    icon = {
-                        Image(
-                            painter = painterResource(id = R.drawable.ic_home),
-                            contentDescription = "Home",
-                            modifier = Modifier.size(24.dp),
-                            colorFilter = ColorFilter.tint(LocalContentColor.current)
-                        )
-                    },
-                    label = { Text("Home") },
-                    colors = navItemColors
-                )
-                NavigationBarItem(
-                    selected = selectedTab == 1,
-                    onClick = {
-                        selectedTab = 1
+                    }
+                    TabItem(selectedTab == CashAppRouter.TAB_PAYMENTS, R.drawable.ic_payments, "Payments", navItemColors) {
+                        CashAppRouter.tab = CashAppRouter.TAB_PAYMENTS
                         LogDropLogger.logDebug(TAG, "Payments screen opened")
-                    },
-                    icon = {
-                        Image(
-                            painter = painterResource(id = R.drawable.ic_payments),
-                            contentDescription = "Payments",
-                            modifier = Modifier.size(24.dp),
-                            colorFilter = ColorFilter.tint(LocalContentColor.current)
-                        )
-                    },
-                    label = { Text("Payments") },
-                    colors = navItemColors
-                )
-                NavigationBarItem(
-                    selected = selectedTab == 2,
-                    onClick = {
-                        selectedTab = 2
-                        LogDropLogger.logWarning(TAG, "Exit tapped, logging out")
-                    },
-                    icon = {
-                        Image(
-                            painter = painterResource(id = R.drawable.ic_exit),
-                            contentDescription = "Exit",
-                            modifier = Modifier.size(24.dp),
-                            colorFilter = ColorFilter.tint(LocalContentColor.current)
-                        )
-                    },
-                    label = { Text("Exit") },
-                    colors = navItemColors
-                )
+                    }
+                    TabItem(selectedTab == CashAppRouter.TAB_OFFERS, R.drawable.ic_offers, "Offers", navItemColors) {
+                        CashAppRouter.tab = CashAppRouter.TAB_OFFERS
+                    }
+                    TabItem(selectedTab == CashAppRouter.TAB_EXIT, R.drawable.ic_exit, "Exit", navItemColors) {
+                        CashAppRouter.tab = CashAppRouter.TAB_EXIT
+                    }
+                }
+            }
+        ) { paddingValues ->
+            Box(Modifier.fillMaxSize().padding(paddingValues)) {
+                when (selectedTab) {
+                    CashAppRouter.TAB_HOME -> HomeTab(
+                        reloadKey = dashboardReloadKey,
+                        onOpen = { destination = it }
+                    )
+                    CashAppRouter.TAB_PAYMENTS -> PaymentsView(onPayBill = { destination = CashDestination.BillPayment })
+                    CashAppRouter.TAB_OFFERS -> OffersView(
+                        reloadKey = offersReloadKey,
+                        onOpenOffer = { destination = CashDestination.OfferDetail(it) }
+                    )
+                    else -> ExitView()
+                }
             }
         }
-    ) { paddingValues ->
-        when (selectedTab) {
-            0 -> HomeTab(Modifier.padding(paddingValues))
-            1 -> PaymentsView(Modifier.padding(paddingValues))
-            2 -> ExitView(Modifier.padding(paddingValues))
+
+        val close = { destination = null }
+        when (val current = destination) {
+            null -> Unit
+            CashDestination.Profile -> ProfileScreen(onClose = close)
+            CashDestination.AddMoney -> AddMoneyScreen(onClose = {
+                destination = null
+                dashboardReloadKey++
+            })
+            CashDestination.Statement -> StatementScreen(onClose = close)
+            CashDestination.Insights -> InsightsScreen(onClose = close)
+            CashDestination.Exchange -> ExchangeScreen(onClose = close)
+            CashDestination.DemoControls -> DemoControlsScreen(onClose = close)
+            CashDestination.BillPayment -> BillPaymentScreen(onClose = close)
+            is CashDestination.OfferDetail -> OfferDetailScreen(current.offer, onClose = {
+                destination = null
+                offersReloadKey++
+            })
         }
     }
 }
 
 @Composable
-fun HomeTab(modifier: Modifier = Modifier) {
+private fun RowScope.TabItem(
+    selected: Boolean,
+    iconRes: Int,
+    label: String,
+    colors: NavigationBarItemColors,
+    onClick: () -> Unit
+) {
+    NavigationBarItem(
+        selected = selected,
+        onClick = onClick,
+        icon = {
+            Image(
+                painter = painterResource(id = iconRes),
+                contentDescription = label,
+                modifier = Modifier.size(24.dp),
+                colorFilter = ColorFilter.tint(LocalContentColor.current)
+            )
+        },
+        label = { Text(label) },
+        colors = colors
+    )
+}
+
+@Composable
+fun HomeTab(reloadKey: Int, onOpen: (CashDestination) -> Unit, modifier: Modifier = Modifier) {
+    TrackScreen("Home")
     val context = LocalContext.current
     val apiClient = remember { APIClient.getInstance(context) }
 
@@ -158,6 +240,10 @@ fun HomeTab(modifier: Modifier = Modifier) {
 
     LaunchedEffect(Unit) {
         LogDropLogger.logInfo(TAG, "Home screen opened")
+        if (DemoControls.isOn(DemoProblem.LargeImageCache)) DemoImageCache.warmUp()
+    }
+
+    LaunchedEffect(reloadKey) {
         try {
             val response = apiClient.request("/dashboard", "GET")
             val account = response.getJSONObject("account")
@@ -174,14 +260,12 @@ fun HomeTab(modifier: Modifier = Modifier) {
 
             val txArray = response.optJSONArray("transactions")
             if (txArray != null) {
-                val list = mutableListOf<JSONObject>()
-                for (i in 0 until txArray.length()) {
-                    list.add(txArray.getJSONObject(i))
-                }
-                transactions = list
+                transactions = List(minOf(txArray.length(), 10)) { txArray.getJSONObject(it) }
             }
             isLoading = false
             LogDropLogger.logInfo(TAG, "Dashboard data loaded successfully")
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: Exception) {
             isLoading = false
             LogDropLogger.logError(TAG, "Dashboard request failed: ${e.message}")
@@ -219,7 +303,7 @@ fun HomeTab(modifier: Modifier = Modifier) {
                         .size(28.dp)
                         .clickable {
                             LogDropLogger.logInfo(TAG, "User tapped on profile icon")
-                            throw RuntimeException("unexpected nil value while loading profile") // CRASH
+                            onOpen(CashDestination.Profile)
                         }
                 )
 
@@ -230,7 +314,8 @@ fun HomeTab(modifier: Modifier = Modifier) {
                     modifier = Modifier
                         .size(24.dp)
                         .clickable {
-                            LogDropLogger.logDebug(TAG, "Settings button tapped")
+                            LogDropLogger.logDebug(TAG, "Demo controls opened")
+                            onOpen(CashDestination.DemoControls)
                         }
                 )
             }
@@ -369,6 +454,42 @@ fun HomeTab(modifier: Modifier = Modifier) {
 
                 Spacer(modifier = Modifier.height(20.dp))
 
+                HomeActionGroup {
+                    PaymentActionRow(
+                        icon = R.drawable.ic_add_circle,
+                        title = "Add money",
+                        subtitle = "Top up your cash account",
+                        color = LogDropBlue
+                    ) { onOpen(CashDestination.AddMoney) }
+                }
+
+                Spacer(modifier = Modifier.height(20.dp))
+
+                HomeActionGroup {
+                    PaymentActionRow(
+                        icon = R.drawable.ic_statement,
+                        title = "Statement",
+                        subtitle = "Your last 12 months",
+                        color = LogDropBlue
+                    ) { onOpen(CashDestination.Statement) }
+                    HorizontalDivider(color = Color(0xFFE0E0E0))
+                    PaymentActionRow(
+                        icon = R.drawable.ic_chart,
+                        title = "Insights",
+                        subtitle = "Where your money goes",
+                        color = CashOrange
+                    ) { onOpen(CashDestination.Insights) }
+                    HorizontalDivider(color = Color(0xFFE0E0E0))
+                    PaymentActionRow(
+                        icon = R.drawable.ic_exchange,
+                        title = "Exchange",
+                        subtitle = "Live currency and gold rates",
+                        color = CashGreen
+                    ) { onOpen(CashDestination.Exchange) }
+                }
+
+                Spacer(modifier = Modifier.height(20.dp))
+
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -389,6 +510,7 @@ fun HomeTab(modifier: Modifier = Modifier) {
                     TextButton(
                         onClick = {
                             LogDropLogger.logInfo(TAG, "See All transactions tapped")
+                            onOpen(CashDestination.Statement)
                         }
                     ) {
                         Text(
@@ -424,6 +546,19 @@ fun HomeTab(modifier: Modifier = Modifier) {
             }
         }
     }
+}
+
+@Composable
+private fun HomeActionGroup(content: @Composable ColumnScope.() -> Unit) {
+    Card(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 16.dp),
+        shape = RoundedCornerShape(12.dp),
+        elevation = CardDefaults.cardElevation(defaultElevation = 1.dp),
+        colors = CardDefaults.cardColors(containerColor = White),
+        content = content
+    )
 }
 
 @Composable
@@ -481,7 +616,8 @@ fun ExitView(modifier: Modifier = Modifier) {
         Button(
             onClick = {
                 LogDropLogger.logWarning(TAG, "Exit tapped, logging out")
-                context.getSharedPreferences("logdrop_cache", Context.MODE_PRIVATE).edit().remove("access_token").apply()
+                context.getSharedPreferences("logdrop_cache", Context.MODE_PRIVATE).edit { remove("access_token") }
+                CashAppRouter.reset()
 
                 val intent = Intent(context, LoginActivity::class.java)
                 intent.flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK

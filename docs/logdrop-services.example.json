@@ -1,0 +1,8 @@
+{
+  "base_url": "",
+  "projects": {
+    "io.initialcode.logdropandroiddemoapp": {
+      "app_id": "YOUR_APP_ID"
+    }
+  }
+}

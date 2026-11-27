@@ -1,5 +1,10 @@
 package io.initialcode.logdropandroiddemoapp.ui
 
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
@@ -24,18 +29,25 @@ import io.initialcode.logdropandroiddemoapp.ui.theme.LogDropBlue
 import io.initialcode.logdropandroiddemoapp.ui.theme.White
 import io.initialcode.logdropandroiddemoapp.utils.APIClient
 import io.initialcode.logdropandroiddemoapp.utils.LogDropLogger
+import io.initialcode.logdropandroiddemoapp.utils.TrackScreen
+import io.logdrop.sdk.LogDrop
 import io.logdrop.sdk.LogFlow
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.delay
 import org.json.JSONObject
-import java.lang.Exception
 import java.util.*
 
 private const val TAG = "PaymentsView"
 
 @Composable
-fun PaymentsView(modifier: Modifier = Modifier) {
+fun PaymentsView(onPayBill: () -> Unit, modifier: Modifier = Modifier) {
+    TrackScreen("Payments")
     var flowUuid by remember { mutableStateOf("") }
     var showSheet by remember { mutableStateOf(false) }
     var selectedUser by remember { mutableStateOf<String?>(null) }
+    var entryPoint by remember { mutableStateOf("send_funds") }
+    var transferId by remember { mutableStateOf("") }
+    var toastMessage by remember { mutableStateOf<String?>(null) }
 
     var balance by remember { mutableStateOf("$0.00") }
     var payableUsers by remember { mutableStateOf<List<JSONObject>>(emptyList()) }
@@ -51,6 +63,27 @@ fun PaymentsView(modifier: Modifier = Modifier) {
             id = UUID.randomUUID().toString(),
             customAttributes = null
         )
+    }
+
+    fun beginTransfer(source: String) {
+        entryPoint = source
+        transferId = UUID.randomUUID().toString()
+        LogDrop.trackCustomEvent(
+            "transfer_started",
+            mapOf("entry_point" to source, "currency" to "USD", "transfer_id" to transferId)
+        )
+        showSheet = true
+    }
+
+    LaunchedEffect(Unit) {
+        LogDropLogger.logInfo(TAG, "Payments screen opened")
+    }
+
+    LaunchedEffect(toastMessage) {
+        if (toastMessage != null) {
+            delay(3_000)
+            toastMessage = null
+        }
     }
 
     LaunchedEffect(refreshKey) {
@@ -69,6 +102,8 @@ fun PaymentsView(modifier: Modifier = Modifier) {
             }
             isLoading = false
             LogDropLogger.logInfo(TAG, "Payments dashboard loaded successfully")
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: Exception) {
             isLoading = false
             LogDropLogger.logError(TAG, "Failed to load payments dashboard: ${e.message}")
@@ -196,7 +231,18 @@ fun PaymentsView(modifier: Modifier = Modifier) {
                     color = Color(0xFF4CAF50)
                 ) {
                     LogDropLogger.logInfo(TAG, "Send Funds tapped")
-                    showSheet = true
+                    selectedUser = null
+                    beginTransfer("send_funds")
+                }
+
+                HorizontalDivider(color = Color(0xFFE0E0E0))
+                PaymentActionRow(
+                    icon = R.drawable.ic_bill,
+                    title = "Pay a bill",
+                    subtitle = "Review your monthly electricity bill",
+                    color = LogDropBlue
+                ) {
+                    onPayBill()
                 }
 
                 HorizontalDivider(color = Color(0xFFE0E0E0))
@@ -235,7 +281,7 @@ fun PaymentsView(modifier: Modifier = Modifier) {
                             modifier = Modifier.clickable {
                                 LogDropLogger.logInfo(TAG, "Pay Fast tapped for user: $usernameVal")
                                 selectedUser = usernameVal
-                                showSheet = true
+                                beginTransfer("pay_fast")
                             }
                         ) {
                             Box(
@@ -261,16 +307,39 @@ fun PaymentsView(modifier: Modifier = Modifier) {
         }
     }
 
+    AnimatedVisibility(
+        visible = toastMessage != null,
+        enter = slideInVertically() + fadeIn(),
+        exit = slideOutVertically() + fadeOut(),
+        modifier = modifier.fillMaxWidth()
+    ) {
+        Box(Modifier.fillMaxWidth().padding(top = 10.dp), contentAlignment = Alignment.TopCenter) {
+            Text(
+                text = "✓  ${toastMessage.orEmpty()}",
+                color = White,
+                fontWeight = FontWeight.Bold,
+                fontSize = 14.sp,
+                modifier = Modifier
+                    .clip(RoundedCornerShape(25.dp))
+                    .background(Color(0xFF4CAF50))
+                    .padding(horizontal = 24.dp, vertical = 12.dp)
+            )
+        }
+    }
+
     if (showSheet) {
         SendFundsSheet(
             initialUsername = selectedUser ?: "",
+            entryPoint = entryPoint,
+            transferId = transferId,
             onDismiss = {
                 showSheet = false
                 selectedUser = null
             },
-            onTransferSuccess = {
+            onTransferSuccess = { receiver ->
                 showSheet = false
                 selectedUser = null
+                toastMessage = "Transfer to $receiver successful!"
                 refreshKey++
             },
             sendFundsFlow = sendFundsFlow

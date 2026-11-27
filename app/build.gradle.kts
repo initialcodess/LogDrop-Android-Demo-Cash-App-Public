@@ -15,8 +15,14 @@ android {
         applicationId = "io.initialcode.logdropandroiddemoapp"
         minSdk = 24
         targetSdk = 36
-        versionCode = 1
-        versionName = "1.0"
+        // Good release (baseline) by default. Build the bad release with
+        // -PdemoVersionName=2.2.0 -PdemoVersionCode=5 -PdemoProblemsDefault=true (see docs/logdrop-setup.md).
+        versionCode = (project.findProperty("demoVersionCode") as String?)?.toInt() ?: 4
+        versionName = (project.findProperty("demoVersionName") as String?) ?: "2.1.0"
+
+        // Problems mode default this build ships with (DemoControls re-applies it when it changes).
+        val problemsDefault = (project.findProperty("demoProblemsDefault") as String?)?.toBoolean() ?: false
+        buildConfigField("boolean", "LD_DEMO_PROBLEMS_DEFAULT", problemsDefault.toString())
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
@@ -40,6 +46,19 @@ android {
     buildFeatures {
         compose = true
         buildConfig = true
+    }
+}
+
+// The LogDrop app ID lives only in the gitignored app/logdrop-services.json (read by the LogDrop Gradle plugin
+// for mapping uploads) and app/src/main/assets/logdrop-services.json (read by the app at runtime).
+// Never commit it; see docs/logdrop-setup.md.
+if (!file("logdrop-services.json").exists()) {
+    logger.warn(
+        "LogDrop: app/logdrop-services.json is missing, so the mapping upload is skipped. " +
+            "Copy docs/logdrop-services.example.json there and set your app ID (the file is gitignored)."
+    )
+    tasks.configureEach {
+        if (javaClass.name.startsWith("io.logdrop.gradle.plugin.MappingFileUploadTask")) enabled = false
     }
 }
 

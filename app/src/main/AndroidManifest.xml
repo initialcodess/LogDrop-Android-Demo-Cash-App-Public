@@ -3,6 +3,7 @@
     xmlns:tools="http://schemas.android.com/tools">
 
     <uses-permission android:name="android.permission.INTERNET" />
+    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
 
     <application
         android:name=".LogDropAndroidDemoApp"
@@ -29,7 +30,17 @@
         <activity
             android:name=".ui.HomeActivity"
             android:exported="true"
+            android:launchMode="singleTop"
             android:theme="@style/Theme.LogDropAndroidDemoApp">
+            <!-- cashapp://offers/<id>, cashapp://payments, cashapp://bills, cashapp://home -->
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+
+                <data android:scheme="cashapp" />
+            </intent-filter>
         </activity>
 
         <service

@@ -19,3 +19,8 @@
 # If you keep the line number information, uncomment this to
 # hide the original source file name.
 #-renamesourcefileattribute SourceFile
+
+# Bill payment page bridge (window.cashBill): keep the @JavascriptInterface methods.
+-keepclassmembers class * {
+    @android.webkit.JavascriptInterface <methods>;
+}

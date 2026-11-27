@@ -22,8 +22,10 @@ import io.initialcode.logdropandroiddemoapp.ui.theme.LogDropAndroidDemoAppTheme
 import io.initialcode.logdropandroiddemoapp.utils.APIClient
 import io.initialcode.logdropandroiddemoapp.utils.CacheManager
 import io.initialcode.logdropandroiddemoapp.utils.LogDropLogger
+import io.initialcode.logdropandroiddemoapp.utils.TrackScreen
 import io.logdrop.sdk.LogDrop
 import io.logdrop.sdk.LogFlow
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
 import org.json.JSONObject
 import java.util.*
@@ -75,6 +77,7 @@ fun LoginScreen(
     loginFlow: LogFlow,
     onLoginSuccess: () -> Unit
 ) {
+    TrackScreen("Login")
     var userName by remember { mutableStateOf("") }
     var pinCode by remember { mutableStateOf("") }
     var errorMessage by remember { mutableStateOf<String?>(null) }
@@ -175,9 +178,12 @@ fun LoginScreen(
                             cacheManager.setString("cachedUsername", responseUsername)
 
                             LogDrop.userUpdate(userId = responseUsername)
+                            LogDrop.trackCustomEvent("login_completed", mapOf("method" to "password"))
                             LogDropLogger.logInfo(TAG, "Sign in successful for username: $responseUsername", loginFlow)
 
                             onLoginSuccess()
+                        } catch (e: CancellationException) {
+                            throw e
                         } catch (e: Exception) {
                             isLoading = false
                             errorMessage = e.message ?: "Invalid username or password"

@@ -1,6 +1,9 @@
 package io.initialcode.logdropandroiddemoapp
 
 import android.app.Application
+import io.initialcode.logdropandroiddemoapp.utils.CashAppRouter
+import io.initialcode.logdropandroiddemoapp.utils.DemoControls
+import io.initialcode.logdropandroiddemoapp.utils.DemoImageCache
 import io.logdrop.sdk.LogDrop
 import io.logdrop.sdk.LogDropConfig
 import org.json.JSONObject
@@ -15,6 +18,12 @@ class LogDropAndroidDemoApp : Application() {
 
         val configBuilder = LogDropConfig.Builder()
             .logcatEnabled(true)
+            // Every screen is a Compose screen inside LoginActivity or HomeActivity and is named with
+            // LogDrop.trackScreen (see utils/ScreenTracking.kt). Automatic tracking would only add the
+            // Activity class names, which do not exist on iOS and would split the screen data.
+            .automaticScreenTracking(false)
+            .pushDeeplinkHandler(CashAppRouter)
+            .pushCallbacks(CashAppRouter)
 
         val configData = loadLogDropConfig()
         if (configData != null) {
@@ -26,6 +35,10 @@ class LogDropAndroidDemoApp : Application() {
         }
 
         LogDrop.init(this, configBuilder.build())
+
+        // Apply the build's Problems mode default (LD_DEMO_PROBLEMS_DEFAULT) at launch.
+        DemoControls.init(this)
+        DemoImageCache.registerMemoryCallbacks(this)
     }
 
     private fun loadLogDropConfig(): Pair<String, String>? {
