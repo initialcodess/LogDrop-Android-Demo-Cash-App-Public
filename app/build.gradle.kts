@@ -65,6 +65,7 @@ if (!file("logdrop-services.json").exists()) {
 dependencies {
 
     implementation (libs.logdropsdk)
+    implementation(libs.okhttp)
     implementation(platform(libs.firebase.bom))
     implementation(libs.firebase.messaging)
 

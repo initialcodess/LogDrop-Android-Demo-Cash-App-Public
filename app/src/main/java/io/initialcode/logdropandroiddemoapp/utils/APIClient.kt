@@ -3,11 +3,12 @@ package io.initialcode.logdropandroiddemoapp.utils
 import android.content.Context
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import okhttp3.OkHttpClient
+import okhttp3.Request
+import okhttp3.RequestBody.Companion.toRequestBody
 import org.json.JSONArray
 import org.json.JSONObject
-import java.io.OutputStreamWriter
-import java.net.HttpURLConnection
-import java.net.URL
+import java.util.concurrent.TimeUnit
 
 class APIClient private constructor(context: Context) {
     private val cacheManager = CacheManager.getInstance(context)
@@ -30,39 +31,38 @@ class APIClient private constructor(context: Context) {
         method: String,
         body: JSONObject?
     ): String = withContext(Dispatchers.IO) {
-        val url = URL("$baseURL$path")
-        val conn = url.openConnection() as HttpURLConnection
-        try {
-            conn.requestMethod = method
-            conn.connectTimeout = 15000
-            conn.readTimeout = 15000
-            conn.setRequestProperty("Content-Type", "application/json")
-            conn.setRequestProperty("Accept", "application/json")
+        // A body goes out only on POST and PUT; other methods that need one (OkHttp requires it for
+        // POST/PUT/PATCH) get an empty body. No media type on the body, so the Content-Type header
+        // below is sent as is.
+        val requestBody = when {
+            body != null && (method == "POST" || method == "PUT") -> body.toString().toRequestBody(null)
+            method == "POST" || method == "PUT" || method == "PATCH" -> ByteArray(0).toRequestBody(null)
+            else -> null
+        }
 
-            val token = cacheManager.getString("access_token")
-            if (token != null) {
-                conn.setRequestProperty("Authorization", "Bearer $token")
-            }
+        val builder = Request.Builder()
+            .url("$baseURL$path")
+            .method(method, requestBody)
+            .header("Content-Type", "application/json")
+            .header("Accept", "application/json")
 
-            if (body != null && (method == "POST" || method == "PUT")) {
-                conn.doOutput = true
-                OutputStreamWriter(conn.outputStream).use { writer ->
-                    writer.write(body.toString())
-                    writer.flush()
-                }
-            }
+        val token = cacheManager.getString("access_token")
+        if (token != null) {
+            builder.header("Authorization", "Bearer $token")
+        }
 
-            val statusCode = conn.responseCode
+        httpClient.newCall(builder.build()).execute().use { response ->
+            val statusCode = response.code
             if (statusCode == 401) {
                 LogDropLogger.logError("APIClient", "Unauthorized request to ${path.substringBefore('?')}")
                 throw BackendException("Unauthorized")
             }
 
+            val responseText = response.body?.string().orEmpty()
             if (statusCode in 200..299) {
-                conn.inputStream.bufferedReader().use { it.readText() }
+                responseText
             } else {
-                val errorText = conn.errorStream?.bufferedReader()?.use { it.readText() }
-                    ?: "Unknown error"
+                val errorText = responseText.ifEmpty { "Unknown error" }
 
                 val message = try {
                     JSONObject(errorText).optString("message", "An unknown error occurred")
@@ -75,13 +75,21 @@ class APIClient private constructor(context: Context) {
                 )
                 throw BackendException(message)
             }
-        } finally {
-            conn.disconnect()
         }
     }
 
     companion object {
         const val BASE_URL = "https://cashapp-demo.logdrop.io"
+
+        /**
+         * One client for the whole app. The LogDrop Gradle plugin rewrites OkHttpClient.Builder.build()
+         * to add the SDK's interceptors, so these calls are recorded with trace propagation.
+         */
+        private val httpClient: OkHttpClient = OkHttpClient.Builder()
+            .connectTimeout(15, TimeUnit.SECONDS)
+            .readTimeout(15, TimeUnit.SECONDS)
+            .writeTimeout(15, TimeUnit.SECONDS)
+            .build()
 
         @Volatile
         private var INSTANCE: APIClient? = null
